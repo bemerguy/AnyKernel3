@@ -81,9 +81,9 @@ BLOCK=/dev/block/by-name/dtbo;
 mount /data 2>/dev/null;
 if [ -d /data ]; then
     mkdir -p /data/adb/service.d /data/adb/post-fs-data.d 2>/dev/null;
-    for dir in /data/adb/service.d /data/adb/post-fs-data.d; do
-        if [ -d "$dir" ]; then
-            cat << 'EOF' > "$dir/99_bandido_lmkd.sh"
+
+    # Props read by lmkd and system_server at startup
+    cat << 'EOF' > /data/adb/post-fs-data.d/99_bandido_lmkd.sh
 #!/system/bin/sh
 PATH=/data/adb/ksu/bin:/data/adb/ap/bin:/data/adb/magisk:$PATH
 
@@ -93,23 +93,44 @@ if ! grep -qi "Bandido" /proc/version; then
     exit 0
 fi
 
+resetprop -n ro.lmk.swap_free_low_percentage 5
+resetprop -n ro.slmk.swap_free_low_percentage 5
+# Samsung lmkd rescales swap_free_low_percentage by SwapTotal against
+# base_swaptotal (3072 -> 19% on the 8GB zram); 4300 keeps it at 5%
+resetprop -n ro.slmk.base_swaptotal 4300
+resetprop -n sys.lmk.slmk_16up_swap_free_low_percentage 5
+resetprop -n sys.lmk.slmk_16up_swap_used_threshold_kb 7500000
+resetprop -n ro.slmk.dha_empty_max 64
+resetprop -n ro.slmk.dha_cached_max 8
+resetprop -n ro.slmk.2nd.dha_empty_max 64
+resetprop -n ro.slmk.2nd.dha_cached_max 8
+EOF
+
+    # Chimera must be disabled after system_server, which re-enables it on boot
+    cat << 'EOF' > /data/adb/service.d/99_bandido_lmkd.sh
+#!/system/bin/sh
+PATH=/data/adb/ksu/bin:/data/adb/ap/bin:/data/adb/magisk:$PATH
+
+# Self-destruct if Bandido Kernel is not active
+if ! grep -qi "Bandido" /proc/version; then
+    rm -f "$0"
+    exit 0
+fi
+
+until [ "$(getprop sys.boot_completed)" = "1" ]; do
+    sleep 1
+done
+
 # Disable Samsung Chimera (falls back to AOSP strict LRU)
 resetprop -p persist.config.chimera.enable false
 resetprop -n persist.config.chimera.enable false
 
-resetprop -n ro.lmk.swap_free_low_percentage 5
-resetprop -n ro.slmk.swap_free_low_percentage 5
-resetprop -n sys.lmk.slmk_16up_swap_free_low_percentage 5
-resetprop -n sys.lmk.slmk_16up_swap_used_threshold_kb 7500000
-resetprop -n ro.slmk.dha_empty_max 64
-resetprop -n ro.slmk.dha_cached_max 32
-resetprop -n ro.slmk.2nd.dha_empty_max 64
-resetprop -n ro.slmk.2nd.dha_cached_max 32
-
-pkill -9 lmkd
+# Reload lmkd in place: killing it repeatedly makes init reboot the
+# device, since lmkd is a critical service
+setprop lmkd.reinit 0
+setprop lmkd.reinit 1
 EOF
-            chmod 755 "$dir/99_bandido_lmkd.sh";
-        fi;
-    done;
+
+    chmod 755 /data/adb/post-fs-data.d/99_bandido_lmkd.sh /data/adb/service.d/99_bandido_lmkd.sh;
 fi;
 
