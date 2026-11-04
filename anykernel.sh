@@ -44,8 +44,10 @@ if [ ! -f /system/build.prop ] && [ ! -f /system/system/build.prop ] && [ ! -f /
 fi
 
 oneui="";
+sdk="";
 for prop in /system/build.prop /system/system/build.prop /system_root/system/build.prop /system_root/build.prop /system/system/etc/build.prop; do
     if [ -f "$prop" ]; then
+        [ -z "$sdk" ] && sdk=$(file_getprop "$prop" ro.build.version.sdk);
         oneui=$(file_getprop "$prop" ro.build.version.oneui);
         [ -z "$oneui" ] && oneui=$(file_getprop "$prop" ro.build.version.sep);
         [ -n "$oneui" ] && break;
@@ -57,6 +59,56 @@ if [ -n "$oneui" ]; then
     is_oneui=1;
 elif [ -f "$RAMDISK/dpolicy" ] || grep -qE "prism|optics" "$RAMDISK/fstab.qcom" 2>/dev/null; then
     is_oneui=1;
+fi;
+
+# Stock OneUI <= 5.1 (Android 13) encrypts /data with Samsung's Knox
+# SDP/DDAR fscrypt extensions, which this tree lacks: vold can't unlock
+# /data and the device bootloops. OneUI ports on Android 16 and AOSP use
+# plain fscrypt and boot fine encrypted.
+data_encrypted() {
+    local fstab f;
+    # Flashed from a running Android (kernel flasher app): trust vold
+    if ps -A 2>/dev/null | grep zygote | grep -qv grep; then
+        [ "$(getprop ro.crypto.state)" = "encrypted" ];
+        return;
+    fi;
+    mount /data 2>/dev/null;
+    mount /metadata 2>/dev/null;
+    if grep -q " /data " /proc/mounts; then
+        # FBE markers created by vold
+        [ -d /data/unencrypted ] || [ -d /data/misc/vold/user_keys ] && return 0;
+    else
+        # Metadata-encrypted /data can't be mounted without decryption
+        [ -d /metadata/vold/metadata_encryption ] && return 0;
+    fi;
+    # A freshly formatted /data is encrypted again on first boot unless
+    # the fstab no longer asks for it; init prefers vendor over ramdisk
+    for f in /odm/etc/fstab.* /vendor/etc/fstab.* $RAMDISK/fstab.*; do
+        if [ -f "$f" ] && awk '$1 !~ /^#/ && $2 == "/data"' "$f" | grep -q .; then
+            fstab=$f;
+            break;
+        fi;
+    done;
+    [ -n "$fstab" ] && awk '$1 !~ /^#/ && $2 == "/data"' "$fstab" | grep -qE "(fileencryption|forceencrypt|forcefdeorfbe)=";
+}
+
+if [ "$is_oneui" -eq 1 ] && [ -n "$sdk" ] && [ "$sdk" -le 33 ] && data_encrypted; then
+    abort "! Stock OneUI (Android $sdk) with encrypted" \
+          "! /data detected. Bandido lacks Samsung's" \
+          "! Knox SDP/DDAR encryption, so this ROM" \
+          "! would bootloop. Nothing was flashed." \
+          " " \
+          "To use Bandido here, remove encryption" \
+          "(this ERASES internal storage):" \
+          " 1. Back up everything you need" \
+          " 2. TWRP: Wipe > Format Data > type yes" \
+          " 3. Reboot to recovery" \
+          " 4. Flash multidisabler (removes" \
+          "    encryption from the fstab)" \
+          " 5. Flash Bandido again, then boot" \
+          " " \
+          "Don't boot Android between steps 2-5," \
+          "or /data gets encrypted again.";
 fi;
 
 if [ "$is_oneui" -eq 1 ]; then
