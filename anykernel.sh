@@ -147,11 +147,28 @@ fi
 
 resetprop -n ro.lmk.swap_free_low_percentage 5
 resetprop -n ro.slmk.swap_free_low_percentage 5
+resetprop -n ro.slmk.2nd.swap_free_low_percentage 5
 # Samsung lmkd rescales swap_free_low_percentage by SwapTotal against
 # base_swaptotal (3072 -> 19% on the 8GB zram); 4300 keeps it at 5%
 resetprop -n ro.slmk.base_swaptotal 4300
 resetprop -n sys.lmk.slmk_16up_swap_free_low_percentage 5
 resetprop -n sys.lmk.slmk_16up_swap_used_threshold_kb 7500000
+# Disable Samsung min2x watermark cascade kills and crikill/drkill boosters
+# that kill oom_score_adj 0 foreground apps during burst allocations
+resetprop -n ro.slmk.disable_min2x_wmark true
+resetprop -n persist.device_config.slmkd_native.disable_min2x_wmark true
+resetprop -n ro.slmk.use_crikill_booster false
+resetprop -n ro.slmk.2nd.use_crikill_booster false
+resetprop -n persist.device_config.slmkd_native.use_crikill_booster false
+resetprop -n ro.slmk.use_drkill_boost false
+resetprop -n ro.slmk.2nd.use_drkill_boost false
+resetprop -n persist.device_config.slmkd_native.use_drkill_boost false
+resetprop -n ro.slmk.use_light_drkill_boost false
+resetprop -n persist.device_config.slmkd_native.use_light_drkill_boost false
+resetprop -n ro.slmk.enhance_batch_kill false
+resetprop -n persist.device_config.slmkd_native.enhance_batch_kill false
+resetprop -n ro.slmk.kill_timeout_ms 200
+resetprop -n persist.device_config.slmkd_native.kill_timeout_ms 200
 resetprop -n ro.slmk.dha_empty_max 64
 resetprop -n ro.slmk.dha_cached_max 8
 resetprop -n ro.slmk.2nd.dha_empty_max 64
@@ -177,10 +194,17 @@ done
 resetprop -p persist.config.chimera.enable false
 resetprop -n persist.config.chimera.enable false
 
+# Re-apply slmkd_native overrides in case GMS DeviceConfig overwrote them
+resetprop -n persist.device_config.slmkd_native.disable_min2x_wmark true
+resetprop -n persist.device_config.slmkd_native.use_crikill_booster false
+resetprop -n persist.device_config.slmkd_native.use_drkill_boost false
+resetprop -n persist.device_config.slmkd_native.use_light_drkill_boost false
+resetprop -n persist.device_config.slmkd_native.enhance_batch_kill false
+resetprop -n persist.device_config.slmkd_native.kill_timeout_ms 200
+
 # Reload lmkd in place: killing it repeatedly makes init reboot the
 # device, since lmkd is a critical service
-setprop lmkd.reinit 0
-setprop lmkd.reinit 1
+/system/bin/lmkd --reinit 2>/dev/null || setprop lmkd.reinit 1
 EOF
 
     chmod 755 /data/adb/post-fs-data.d/99_bandido_lmkd.sh /data/adb/service.d/99_bandido_lmkd.sh;
