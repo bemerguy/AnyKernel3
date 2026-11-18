@@ -157,6 +157,9 @@ resetprop -n sys.lmk.slmk_16up_swap_used_threshold_kb 7500000
 # that kill oom_score_adj 0 foreground apps during burst allocations
 resetprop -n ro.slmk.disable_min2x_wmark true
 resetprop -n persist.device_config.slmkd_native.disable_min2x_wmark true
+# Disable Samsung freelimit (which forces a 0.6 * SwapTotal = 5GB free swap floor)
+resetprop -n ro.slmk.freelimit_enable false
+resetprop -n persist.device_config.slmkd_native.freelimit_enable false
 resetprop -n ro.slmk.use_crikill_booster false
 resetprop -n ro.slmk.2nd.use_crikill_booster false
 resetprop -n persist.device_config.slmkd_native.use_crikill_booster false
@@ -196,6 +199,7 @@ resetprop -n persist.config.chimera.enable false
 
 # Re-apply slmkd_native overrides in case GMS DeviceConfig overwrote them
 resetprop -n persist.device_config.slmkd_native.disable_min2x_wmark true
+resetprop -n persist.device_config.slmkd_native.freelimit_enable false
 resetprop -n persist.device_config.slmkd_native.use_crikill_booster false
 resetprop -n persist.device_config.slmkd_native.use_drkill_boost false
 resetprop -n persist.device_config.slmkd_native.use_light_drkill_boost false
