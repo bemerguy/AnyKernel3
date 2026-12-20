@@ -111,6 +111,37 @@ if [ "$is_oneui" -eq 1 ] && [ -n "$sdk" ] && [ "$sdk" -le 33 ] && data_encrypted
           "or /data gets encrypted again.";
 fi;
 
+# Rebuild boot.img from a clean r8q Header v2 template, preserving only
+# the ROM's ramdisk and header text fields (cmdline, os_version, etc.).
+# This strips any foreign kernel's broken header, offsets, AVB/SEAndroid
+# footers, or missing DTB slot while staying compatible with Stock OneUI,
+# LineageOS/AOSP, and ported OneUI ROMs.
+if [ -f "$AKHOME/boot_template.img" ]; then
+    part_sz=$(wc -c < "$BOOTIMG");
+    old_name=$(grep '^name=' "$SPLITIMG/header" 2>/dev/null | cut -d= -f2-);
+    old_cmdline=$(grep '^cmdline=' "$SPLITIMG/header" 2>/dev/null | cut -d= -f2-);
+    old_os_ver=$(grep '^os_version=' "$SPLITIMG/header" 2>/dev/null | cut -d= -f2-);
+    old_os_pl=$(grep '^os_patch_level=' "$SPLITIMG/header" 2>/dev/null | cut -d= -f2-);
+
+    rm -f "$SPLITIMG/kernel"* "$SPLITIMG/dtb"* "$SPLITIMG/extra"* \
+          "$SPLITIMG/recovery_dtbo"* "$SPLITIMG/chromeos" \
+          "$SPLITIMG/ramdisk.cpio."* "$SPLITIMG/header" "$SPLITIMG/infotmp";
+
+    cp -f "$AKHOME/boot_template.img" "$BOOTIMG";
+    truncate -s "$part_sz" "$BOOTIMG" 2>/dev/null || \
+        dd if=/dev/zero bs=1 count=0 seek="$part_sz" of="$BOOTIMG" 2>/dev/null;
+    [ "$(wc -c < "$BOOTIMG")" -eq "$part_sz" ] || abort "Failed to prepare clean boot template. Aborting...";
+
+    touch "$SPLITIMG/dtb";
+    printf 'HEADER_VER      [2]\n' > "$SPLITIMG/infotmp";
+    {
+        printf 'name=%s\n' "$old_name";
+        printf 'cmdline=%s\n' "$old_cmdline";
+        [ -n "$old_os_ver" ] && printf 'os_version=%s\n' "$old_os_ver";
+        [ -n "$old_os_pl" ] && printf 'os_patch_level=%s\n' "$old_os_pl";
+    } > "$SPLITIMG/header";
+fi;
+
 if [ "$is_oneui" -eq 1 ]; then
     ui_print " ";
     ui_print "Detected ROM: Samsung OneUI (is_aosp=0)";
@@ -121,13 +152,46 @@ else
     patch_cmdline "android.is_aosp" "android.is_aosp=1";
 fi
 
-write_boot; # use flash_boot to skip ramdisk repack, e.g. for devices with init_boot ramdisk
+write_boot; # repacks ramdisk, flashes boot and dtbo
 
 ## end boot install
 
-# dtbo install
-BLOCK=/dev/block/by-name/dtbo;
-[ -f dtbo.img ] && flash_dtbo;
+# Verify AVB is disabled on vbmeta (hardware write-protected on UFS LUN 3 in recovery)
+# and auto-disable vbmeta_samsung (writable on UFS LUN 0) if still enabled.
+if [ -f "$AKHOME/vbmeta_disabled.img" ]; then
+    for vbpart in vbmeta vbmeta_samsung; do
+        vbblock="";
+        for vbdir in /dev/block/by-name /dev/block/bootdevice/by-name /dev/block/platform/soc/1d84000.ufshc/by-name; do
+            if [ -e "$vbdir/$vbpart" ]; then
+                vbblock="$vbdir/$vbpart";
+                break;
+            fi;
+        done;
+        [ -n "$vbblock" ] || continue;
+
+        dd if="$vbblock" of="$AKHOME/vbtmp" bs=4096 count=1 2>/dev/null;
+        vb_magic=$(dd if="$AKHOME/vbtmp" bs=1 count=4 2>/dev/null | od -An -tx1 | tr -d ' \n');
+        vb_flags=$(dd if="$AKHOME/vbtmp" bs=1 skip=120 count=4 2>/dev/null | od -An -tx1 | tr -d ' \n');
+        rm -f "$AKHOME/vbtmp";
+
+        if [ "$vb_magic" != "41564230" ] || [ "$vb_flags" != "00000003" ]; then
+            ui_print " ";
+            ui_print "Disabling AVB on $vbpart...";
+            vbisro=$(blockdev --getro "$vbblock" 2>/dev/null);
+            blockdev --setrw "$vbblock" 2>/dev/null;
+            dd if=/dev/zero of="$vbblock" bs=4096 2>/dev/null;
+            if dd if="$AKHOME/vbmeta_disabled.img" of="$vbblock" bs=4096 2>/dev/null; then
+                [ "$vbisro" != 0 ] && blockdev --setro "$vbblock" 2>/dev/null;
+            else
+                [ "$vbisro" != 0 ] && blockdev --setro "$vbblock" 2>/dev/null;
+                ui_print "! Warning: $vbpart is hardware write-protected in recovery" \
+                         "! and still has AVB enabled (flags=${vb_flags:-unknown})." \
+                         "! If the phone drops to Download Mode, flash" \
+                         "! vbmeta_disabled.tar via Odin.";
+            fi;
+        fi;
+    done;
+fi;
 
 # lmkd swap_free_low_percentage optimization & Samsung DHA process limits
 mount /data 2>/dev/null;
