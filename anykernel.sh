@@ -53,6 +53,13 @@ for prop in /system/build.prop /system/system/build.prop /system_root/system/bui
         [ -n "$oneui" ] && break;
     fi;
 done;
+if [ -z "$sdk" ]; then
+    os_major=$(grep '^os_version=' "$SPLITIMG/header" 2>/dev/null | cut -d= -f2 | cut -d. -f1);
+    case "$os_major" in
+        ''|*[!0-9]*) ;;
+        *) sdk=$((os_major + 20)) ;;
+    esac;
+fi;
 
 is_oneui=0;
 if [ -n "$oneui" ]; then
