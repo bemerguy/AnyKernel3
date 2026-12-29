@@ -159,45 +159,30 @@ else
     patch_cmdline "android.is_aosp" "android.is_aosp=1";
 fi
 
+# Stop before flashing if the bootloader would reject the result
+for AVB_DIR in /dev/block/by-name /dev/block/bootdevice/by-name /dev/block/platform/soc/1d84000.ufshc/by-name; do
+    [ -e "$AVB_DIR/vbmeta" ] && break;
+done;
+AVB_TMP=$AKHOME;
+. $AKHOME/tools/avb_chain.sh;
+if ! avb_part=$(avb_check); then
+    abort "! The stock vbmeta is active and $avb_part" \
+          "! does not work with it. The phone would" \
+          "! stop in Download Mode." \
+          " " \
+          "Flash vbmeta_disabled.tar in Odin, then" \
+          "install this kernel again." \
+          "Nothing was flashed.";
+fi;
+
 write_boot; # repacks ramdisk, flashes boot and dtbo
 
 ## end boot install
 
-# Verify AVB is disabled on vbmeta (hardware write-protected on UFS LUN 3 in recovery)
-# and auto-disable vbmeta_samsung (writable on UFS LUN 0) if still enabled.
-if [ -f "$AKHOME/vbmeta_disabled.img" ]; then
-    for vbpart in vbmeta vbmeta_samsung; do
-        vbblock="";
-        for vbdir in /dev/block/by-name /dev/block/bootdevice/by-name /dev/block/platform/soc/1d84000.ufshc/by-name; do
-            if [ -e "$vbdir/$vbpart" ]; then
-                vbblock="$vbdir/$vbpart";
-                break;
-            fi;
-        done;
-        [ -n "$vbblock" ] || continue;
-
-        dd if="$vbblock" of="$AKHOME/vbtmp" bs=4096 count=1 2>/dev/null;
-        vb_magic=$(dd if="$AKHOME/vbtmp" bs=1 count=4 2>/dev/null | od -An -tx1 | tr -d ' \n');
-        vb_flags=$(dd if="$AKHOME/vbtmp" bs=1 skip=120 count=4 2>/dev/null | od -An -tx1 | tr -d ' \n');
-        rm -f "$AKHOME/vbtmp";
-
-        if [ "$vb_magic" != "41564230" ] || [ "$vb_flags" != "00000003" ]; then
-            ui_print " ";
-            ui_print "Disabling AVB on $vbpart...";
-            vbisro=$(blockdev --getro "$vbblock" 2>/dev/null);
-            blockdev --setrw "$vbblock" 2>/dev/null;
-            dd if=/dev/zero of="$vbblock" bs=4096 2>/dev/null;
-            if dd if="$AKHOME/vbmeta_disabled.img" of="$vbblock" bs=4096 2>/dev/null; then
-                [ "$vbisro" != 0 ] && blockdev --setro "$vbblock" 2>/dev/null;
-            else
-                [ "$vbisro" != 0 ] && blockdev --setro "$vbblock" 2>/dev/null;
-                ui_print "! Warning: $vbpart is hardware write-protected in recovery" \
-                         "! and still has AVB enabled (flags=${vb_flags:-unknown})." \
-                         "! If the phone drops to Download Mode, flash" \
-                         "! vbmeta_disabled.tar via Odin.";
-            fi;
-        fi;
-    done;
+# dtbo has no AVB footer yet: see tools/avb_chain.sh
+if ! avb_write dtbo && avb_active; then
+    abort "! Could not write dtbo. Do NOT reboot:" \
+          "! install a full ROM or this kernel again.";
 fi;
 
 # lmkd swap_free_low_percentage optimization & Samsung DHA process limits
