@@ -186,8 +186,10 @@ if ! avb_write dtbo && avb_active; then
 fi;
 
 # lmkd swap_free_low_percentage optimization & Samsung DHA process limits
+# Android creates /data/adb at the first boot. If it is created here on a formatted
+# /data, init cannot set its encryption policy and the phone goes back to recovery
 mount /data 2>/dev/null;
-if [ -d /data ]; then
+if [ -d /data/adb ]; then
     mkdir -p /data/adb/service.d /data/adb/post-fs-data.d 2>/dev/null;
 
     # Props read by lmkd and system_server at startup
